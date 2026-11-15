@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.35.1 - 2026-11-15
 
 - Resume completed assignment operations by reading their saved results after submission. Repeating an unchanged command keeps its idempotency key and does not duplicate the write.
 
