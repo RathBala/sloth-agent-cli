@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show a notice when `assign --apply` returns a completed operation's saved receipt. Use a fresh `--operation-key` to deliberately apply the same file again, and reuse that key for retries.
+
 ## 0.35.1 - 2026-11-15
 
 - Resume completed assignment operations by reading their saved results after submission. Repeating an unchanged command keeps its idempotency key and does not duplicate the write.

@@ -207,7 +207,7 @@ export type ParsedCommand =
     filters: TransactionFilters;
   }
   | { command: 'partner-status'; baseUrl?: string; limit?: number; cursor?: string }
-  | { command: 'assign'; baseUrl?: string; input: string; apply: boolean }
+  | { command: 'assign'; baseUrl?: string; input: string; apply: boolean; operationKey?: string }
   | { command: 'rules-list'; baseUrl?: string }
   | { command: 'rules-get'; baseUrl?: string; transactionRef: string }
   | {
@@ -1908,28 +1908,17 @@ export function parseArgs(argv: string[]): ParsedCommand {
   }
 
   if (command === 'assign') {
-    let input: string | undefined;
-    let apply = false;
-    for (let index = 0; index < args.length; index += 1) {
-      const argument = args[index]!;
-      if (argument === '--apply') {
-        if (apply) throw new UsageError('--apply may only be provided once');
-        apply = true;
-      } else if (argument === '--input') {
-        input = setOnce(input, readOptionValue(args, index, '--input'), '--input');
-        index += 1;
-      } else if (argument.startsWith('--input=')) {
-        input = setOnce(
-          input,
-          requireNonEmpty(argument.slice('--input='.length), '--input'),
-          '--input',
-        );
-      } else {
-        throw new UsageError(`Unknown assign option: ${argument}`);
+    const { values, apply } = parseNamedOptions(args, command, new Set(['--input', '--operation-key']));
+    const input = values.get('--input');
+    if (!input) throw new UsageError('assign requires --input <file>');
+    const operationKey = values.get('--operation-key');
+    if (operationKey !== undefined) {
+      if (!apply) throw new UsageError('--operation-key requires --apply');
+      if (!/^[A-Za-z0-9._:-]{1,64}$/.test(operationKey)) {
+        throw new UsageError('--operation-key must be 1 to 64 letters, digits, dots, underscores, colons, or hyphens');
       }
     }
-    if (!input) throw new UsageError('assign requires --input <file>');
-    return withBaseUrl({ command, input, apply }, baseUrl);
+    return withBaseUrl({ command, input, apply, ...(operationKey === undefined ? {} : { operationKey }) }, baseUrl);
   }
 
   if (command === 'ask-partner') {

@@ -107,7 +107,7 @@ export function usageText(): string {
     '    [--account-ref REF] [--category-id ID] [--line-item-id ID]',
     '    [--cursor CURSOR] [--include-pending] [--base-url URL]',
     '  sloth-agent partner status [--limit N] [--cursor CURSOR] [--base-url URL]',
-    '  sloth-agent assign --input assignments.json [--apply] [--base-url URL]',
+    '  sloth-agent assign --input assignments.json [--apply [--operation-key KEY]] [--base-url URL]',
     '  sloth-agent rules [list] [--base-url URL]',
     '  sloth-agent rules get --transaction-ref REF [--base-url URL]',
     '  sloth-agent rules set --transaction-ref REF --input rule.json [--apply]',
@@ -1010,13 +1010,15 @@ export function assignHelpText(): string {
     'Validate, preview, or apply transaction sharing and category assignments from a JSON file.',
     '',
     'Usage:',
-    '  sloth-agent assign --input FILE [--apply] [--base-url URL]',
+    '  sloth-agent assign --input FILE [--apply [--operation-key KEY]] [--base-url URL]',
     '',
     'Options:',
-    '  --input FILE      Required. JSON assignment file containing 1 to 100 assignments.',
-    '  --apply           Optional. Write assignments to Sloth Money.',
-    '  --base-url URL    Optional. Override the API origin.',
-    '  -h, --help        Show this help.',
+    '  --input FILE         Required. JSON assignment file containing 1 to 100 assignments.',
+    '  --apply              Optional. Write assignments to Sloth Money.',
+    '  --operation-key KEY  Optional with --apply. Use a fresh key for a new operation.',
+    '                       Use 1 to 64 letters, digits, dots, underscores, colons, or hyphens.',
+    '  --base-url URL       Optional. Override the API origin.',
+    '  -h, --help           Show this help.',
     ...API_ORIGIN_HELP_LINES,
     '',
     'Safety:',
@@ -1028,6 +1030,9 @@ export function assignHelpText(): string {
     '  until every item finishes. Transient submission and status failures are retried.',
     '  Re-run the same command with the same assignment input after an interruption;',
     '  the CLI resumes the same operation instead of duplicating its work.',
+    '  To deliberately apply the same input again, choose a fresh --operation-key.',
+    '  Keep the same key when retrying that operation. Changed input needs a new key.',
+    '  A completed operation returns its saved receipt and prints a notice on stderr.',
     '  Operation status and item receipts remain available on the server for seven days.',
     '  Assignments are best-effort; any failed item makes the command exit with code 1',
     '  while the complete terminal result remains available on stdout.',
@@ -1067,6 +1072,7 @@ export function assignHelpText(): string {
     '  sloth-agent transactions --assignment-scope personal --uncategorized --limit 50',
     '  sloth-agent assign --input assignments.json          Preview only',
     '  sloth-agent assign --input assignments.json --apply  Write assignments',
+    '  sloth-agent assign --input assignments.json --apply --operation-key assignment-2  Apply again',
     '  sloth-agent transactions --assignment-scope personal --limit 50  Read back',
     '',
     'Example:',
@@ -2067,8 +2073,11 @@ function requestHeaders(token: string): Record<string, string> {
   };
 }
 
-function assignmentIdempotencyKey(payload: unknown): string {
-  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+function assignmentIdempotencyKey(payload: AssignmentPayload, operationKey?: string): string {
+  const identity = operationKey === undefined
+    ? JSON.stringify(payload)
+    : `assignment-operation:${operationKey}`;
+  return createHash('sha256').update(identity).digest('hex');
 }
 
 function isRetryableAssignmentRequestError(error: unknown): boolean {
@@ -2143,9 +2152,10 @@ async function applyAssignments(
   baseUrl: string,
   token: string,
   payload: AssignmentPayload,
-): Promise<unknown> {
+  operationKey?: string,
+): Promise<{ result: ReturnType<typeof toLegacyAssignmentResponse>; replayedCompleted: boolean }> {
   const endpoint = `${baseUrl}/api/agent/v1/transaction-assignments`;
-  const idempotencyKey = assignmentIdempotencyKey(payload);
+  const idempotencyKey = assignmentIdempotencyKey(payload, operationKey);
   let operation: AssignmentOperationResponse;
   try {
     operation = await withAssignmentRequestRecovery(async () => {
@@ -2170,6 +2180,7 @@ async function applyAssignments(
   }
   assertAssignmentOperationMatchesPayload(operation, payload);
   const operationId = operation.operationId;
+  const replayedCompleted = operation.status === 'completed';
 
   // Submission receipts never contain item results, even when already completed.
   do {
@@ -2195,7 +2206,7 @@ async function applyAssignments(
     }
   } while (operation.status !== 'completed');
 
-  return toLegacyAssignmentResponse(operation);
+  return { result: toLegacyAssignmentResponse(operation), replayedCompleted };
 }
 
 async function validateCredentialRemotely(
@@ -2951,9 +2962,14 @@ export async function runCli(
 
     if (parsed.command === 'assign') {
       const payload = assignmentPayload!;
-      const data = await applyAssignments(fetchImplementation, sleep, baseUrl, token, payload);
-      writeJson(writeStdout, data);
-      return hasFailures(data) ? 1 : 0;
+      const { result, replayedCompleted } = await applyAssignments(
+        fetchImplementation, sleep, baseUrl, token, payload, parsed.operationKey,
+      );
+      if (replayedCompleted) {
+        writeStderr('Showing the saved receipt for a completed assignment operation. To apply the file again, pass a fresh --operation-key.\n');
+      }
+      writeJson(writeStdout, result);
+      return hasFailures(result) ? 1 : 0;
     }
 
     if (parsed.command === 'rules-list') {

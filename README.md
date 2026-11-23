@@ -346,8 +346,20 @@ If the command is interrupted or a request times out, re-run the same command
 with the same assignment input. The CLI derives the same request key
 from the validated assignments, so the server resumes the existing operation
 instead of applying the batch again. The server retains operation status and
-item receipts for seven days. Changing the assignments creates a different
-operation.
+item receipts for seven days. When the operation already finished, the CLI
+prints a saved-receipt notice on stderr and returns the original result.
+
+To deliberately apply the same file again, for example after unsharing the
+expense in the web app, choose a fresh operation key for the new apply:
+
+```bash
+sloth-agent assign --input assignments.json --apply --operation-key share-again-2
+```
+
+Keep both the file contents and the key when retrying that apply. An explicit key
+accepts 1 to 64 letters, digits, dots, underscores, colons, or hyphens.
+Use a fresh key for changed assignments. Without an explicit key, changing the
+assignments creates a different operation.
 
 6. Check the result in the same assignment scope that you changed. Successful
    assignments update the category and optional budget line item on the

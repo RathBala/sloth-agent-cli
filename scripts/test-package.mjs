@@ -203,6 +203,9 @@ try {
       /partner_owes_you/, /amountPence/, /nextCursor/,
     ]],
     [['assign', '--help'], [
+      /--operation-key KEY/,
+      /same key when retrying/,
+      /saved receipt/,
       /transaction sharing and category assignments/,
       /sharing\.isShared/,
       /shareRatio/,

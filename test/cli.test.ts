@@ -349,6 +349,7 @@ describe('CLI execution', () => {
         'partner_owes_you', 'amountPence', 'nextCursor',
       ]],
       [['assign', '--help'], [
+        '--operation-key KEY', 'same key when retrying', 'saved receipt',
         'sharing',
         'shareRatio',
         'userExclusiveAmountPence',
@@ -2259,12 +2260,70 @@ describe('CLI execution', () => {
         ...io,
       })).toBe(1);
       expect(JSON.parse(io.stdout.join(''))).toEqual(agentApiV1AssignmentResponse);
+      expect(io.stderr.join('')).toContain('Showing the saved receipt for a completed assignment operation');
+      expect(io.stderr.join('')).toContain('--operation-key');
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ method: 'GET' });
     }
 
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('starts a separate operation for an explicit key and keeps that key stable on retry', async () => {
+    const input = writeAssignments({
+      assignments: [
+        { transactionRef: 'ok-ref', categoryId: 'groceries' },
+        { transactionRef: 'bad-ref', categoryId: 'groceries', lineItemId: 'invalid' },
+      ],
+    });
+    const keys: string[] = [];
+    const fetchMock = vi.fn().mockImplementation((_url, init) => {
+      if (init.method === 'POST') {
+        keys.push((init.headers as Record<string, string>)['Idempotency-Key']!);
+        return Promise.resolve(jsonResponse(agentApiV1AssignmentOperationReceipt, 202));
+      }
+      return Promise.resolve(jsonResponse(agentApiV1AssignmentOperationStatus));
+    });
+
+    const optionVariants = [
+      [],
+      ['--operation-key', 'share-again-1'],
+      ['--operation-key=share-again-1'],
+      ['--operation-key', 'share-again-2'],
+    ];
+    for (const options of optionVariants) {
+      const io = createIo();
+      expect(await runCli(['assign', '--input', input, '--apply', ...options], {
+        env: { SLOTH_AGENT_TOKEN: 'token' },
+        fetch: fetchMock,
+        sleep: vi.fn().mockResolvedValue(undefined),
+        ...io,
+      })).toBe(1);
+      expect(JSON.parse(io.stdout.join(''))).toEqual(agentApiV1AssignmentResponse);
+      expect(io.stderr).toEqual([]);
+    }
+
+    expect(keys).toHaveLength(4);
+    expect(keys[1]).toBe(keys[2]);
+    expect(new Set([keys[0], keys[1], keys[3]]).size).toBe(3);
+  });
+
+  it.each([
+    [['--operation-key', 'share-again'], '--operation-key requires --apply'],
+    [['--apply', '--operation-key', 'with spaces'], '--operation-key must be 1 to 64'],
+    [['--apply', '--operation-key', 'a'.repeat(65)], '--operation-key must be 1 to 64'],
+    [['--apply', '--operation-key', 'one', '--operation-key=two'], '--operation-key may only be provided once'],
+  ])('rejects invalid operation-key options before contacting the API', async (options, message) => {
+    const io = createIo();
+    const fetchMock = vi.fn();
+    expect(await runCli(['assign', '--input', 'assignments.json', ...options], {
+      env: {},
+      fetch: fetchMock,
+      ...io,
+    })).toBe(2);
+    expect(io.stderr.join('')).toContain(message);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('explains how to resume when status recovery exhausts its retries', async () => {
