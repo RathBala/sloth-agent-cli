@@ -1223,7 +1223,7 @@ function isPortfolioResponse(value: unknown): boolean {
     && isObject(totals)
     && hasOnlyFields(totals, ['savingsAmount', 'investmentsAmount'])
     && ['savingsAmount', 'investmentsAmount'].every(field => (
-      typeof totals[field] === 'number' && Number.isFinite(totals[field])
+      totals[field] === null || (typeof totals[field] === 'number' && Number.isFinite(totals[field]))
     ))
     && Number.isSafeInteger(value.excludedCurrencyAccountCount)
     && Number(value.excludedCurrencyAccountCount) >= 0

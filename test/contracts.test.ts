@@ -48,6 +48,18 @@ it('accepts preserved manual investment balances through account and portfolio r
 });
 
 describe('household portfolio contract', () => {
+  it('accepts unavailable totals and still rejects invalid amounts', () => {
+    const response = {
+      ...agentApiV1PortfolioResponse,
+      totals: { savingsAmount: null, investmentsAmount: null },
+    };
+    expect(parseApiResponse('portfolio', response)).toBe(response);
+    expect(() => parseApiResponse('portfolio', {
+      ...response,
+      totals: { savingsAmount: null, investmentsAmount: '0' },
+    })).toThrow(/invalid portfolio response/i);
+  });
+
   it('accepts the trusted household portfolio response and rejects leaked partner details', () => {
     expect(parseApiResponse('portfolio', agentApiV1PortfolioResponse))
       .toBe(agentApiV1PortfolioResponse);

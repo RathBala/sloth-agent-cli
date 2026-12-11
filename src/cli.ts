@@ -530,6 +530,7 @@ export function portfolioHelpText(): string {
     '',
     'Output:',
     '  totals separates savings and manual investments in the viewer currency.',
+    '  A null total means the total is unavailable.',
     '  accounts includes ownerRole, freshness, sharing level.',
     '  refresh reports whether eligible linked balances refreshed or cached data was returned.',
   ].join('\n');

@@ -782,6 +782,10 @@ planning only. It does not change account ownership, transaction access, Goal
 funding, or who can move money. Totals use the viewer's budget currency and
 exclude other native currencies without converting them.
 
+A `null` total is unavailable. When a balance is missing, the `accounts` list
+still shows which included balances are known. For example, an account with
+`balanceAmount: 0` has a recorded zero balance.
+
 A completed balance refresh updates the Budget balance audit for any configured
 backing accounts. A same-day cached read does not add another audit checkpoint.
 

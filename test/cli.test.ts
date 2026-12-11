@@ -307,6 +307,7 @@ describe('CLI execution', () => {
       [['portfolio', '--help'], [
         '--view mine|partner|household', 'Defaults to mine', 'waits up to 45 seconds',
         'shared balances', 'does not assign partner accounts to Goals', 'Budget balance audit',
+        'A null total means the total is unavailable',
       ]],
       [['accounts', 'remove', '--help'], [
         '--account-ref REF', 'archive', 'retaining its underlying records',
@@ -966,6 +967,21 @@ describe('CLI execution', () => {
       }),
     );
     expect(JSON.parse(io.stdout.join(''))).toEqual(agentApiV1PortfolioResponse);
+  });
+
+  it('prints unavailable portfolio totals as null on stdout', async () => {
+    const io = createIo();
+    const response = {
+      ...agentApiV1PortfolioResponse,
+      totals: { savingsAmount: null, investmentsAmount: null },
+    };
+
+    expect(await runCli(['portfolio', '--view', 'household'], {
+      env: { SLOTH_AGENT_TOKEN: 'token' },
+      fetch: vi.fn().mockResolvedValue(jsonResponse(response)),
+      ...io,
+    })).toBe(0);
+    expect(JSON.parse(io.stdout.join(''))).toEqual(response);
   });
 
   it('previews and applies idempotent manual account removal', async () => {
