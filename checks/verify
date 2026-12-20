@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Run project checks locally and guard outgoing Git trees."""
+import argparse
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+
+
+def git(*args, **kw):
+    return subprocess.check_output(['git', *args], **kw).decode().rstrip('\n')
+
+
+def base_tree(ref):
+    if ref is None:
+        remote = subprocess.run(['git', 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'],
+                                capture_output=True, text=True)
+        ref = remote.stdout.strip() or 'refs/remotes/origin/main'
+        if subprocess.run(['git', 'rev-parse', '--verify', '--quiet', ref],
+                          stdout=subprocess.DEVNULL).returncode:
+            return git('hash-object', '-t', 'tree', '--stdin', input=b'')
+    return git('rev-parse', '--verify', '--end-of-options', ref + '^{tree}')
+
+
+def snapshot(base):
+    # Use a temporary index and object store so unstaged work cannot change
+    # the user's next commit or leave untracked file contents in Git history.
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=tmp + '/index', GIT_OBJECT_DIRECTORY=tmp,
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=str(Path(git('rev-parse', '--git-path', 'objects')).resolve()))
+        def index(*args):
+            return git(*args, env=env)
+        current = Path(git('rev-parse', '--git-path', 'index'))
+        if current.exists():
+            shutil.copyfile(current, env['GIT_INDEX_FILE'])
+        index('add', '-A', '--', '.')
+        tree = index('write-tree')
+        paths = index('diff', '--no-renames', '--name-only', '-z', base, tree)
+        return tree, set(filter(None, paths.split('\0')))
+
+
+def receipt(base, tree):
+    return Path(git('rev-parse', '--git-common-dir')) / 'verified' / (base + '-' + tree + '.json')
+
+
+def guard():
+    for line in sys.stdin:
+        _, new, _, old = line.split()
+        if not int(new, 16):
+            continue
+        base = base_tree(old if int(old, 16) else None)
+        tree = base_tree(new)
+        path = receipt(base, tree)
+        data = json.loads(path.read_text()) if path.is_file() else {}
+        if (data.get('tree') != tree or data.get('base') != base or
+                data.get('level') not in ('changes', 'full') or not data.get('checks')):
+            raise SystemExit('Verify the outgoing checkout first. Run ./checks/verify' +
+                             (' --base ' + old if int(old, 16) else '') + ' and retry.')
+
+
+def install():
+    if subprocess.run(['git', 'config', '--get', 'core.hooksPath'],
+                      stdout=subprocess.DEVNULL).returncode == 0:
+        raise SystemExit('Custom hooks path detected. Review the existing hook before installing.')
+    hook = Path(git('rev-parse', '--git-path', 'hooks/pre-push'))
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    source = Path(__file__).read_bytes()
+    if hook.is_symlink() or (hook.exists() and hook.read_bytes() != source):
+        raise SystemExit('Existing pre-push hook preserved. Review it before installing.')
+    if not hook.exists():
+        with hook.open('xb') as output:
+            output.write(source)
+    hook.chmod(0o755)
+    print('Local push verification installed.')
+
+
+def main():
+    os.chdir(git('rev-parse', '--show-toplevel'))
+    if Path(__file__).name == 'pre-push':
+        return guard()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--install', action='store_true', help='Install the pre-push hook for this clone.')
+    parser.add_argument('--base', help='Compare against this Git revision (default origin default branch).')
+    parser.add_argument('level', choices=['focused', 'changes', 'full'], nargs='?', default='changes',
+                        help='Default changes. Focused checks never authorise a push.')
+    args = parser.parse_args()
+    if args.install:
+        return install()
+    base = base_tree(args.base)
+    tree, files = snapshot(base)
+    result = receipt(base, tree)
+    if args.level != 'focused':
+        result.unlink(missing_ok=True)
+    checks = []
+    def run(*cmd, timeout=300):
+        print('Checking', *cmd, flush=True)
+        start = time.monotonic()
+        process = subprocess.Popen(cmd, start_new_session=True)
+        try:
+            code = process.wait(timeout=timeout)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            raise SystemExit('Check stopped. Inspect the failed command before retrying.')
+        if code:
+            raise SystemExit('Check failed. Resolve the error before pushing.')
+        checks.append(dict(command=cmd, elapsedMs=round(1000 * (time.monotonic() - start))))
+
+    runpy.run_path('checks/project.py')['check'](args.level, files, run)
+    if not checks or snapshot(base)[0] != tree:
+        raise SystemExit('No checks ran or source changed. Verify again.')
+    if args.level != 'focused':
+        result.parent.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=result.parent, mode='w', delete=False) as tmp:
+            json.dump(dict(base=base, tree=tree, checks=checks, level=args.level,
+                           completed=int(time.time())), tmp)
+        os.replace(tmp.name, result)
+    print(f'{len(checks)} checks passed for {tree[:12]} ({args.level}).')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, subprocess.CalledProcessError, ValueError) as error:
+        sys.exit(f'Cannot verify this checkout: {error}')

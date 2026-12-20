@@ -48,3 +48,15 @@
   It checks exact source/version agreement and the installed CLI over loopback HTTP.
 - Use `npm test -- test/<file>.test.ts` for bounded targeted checks. See
   `docs/transaction-contract.md` for ownership, generation, and integration details.
+
+## Local verification before pushing
+
+From the project root, run `./checks/verify --install` once per clone after reviewing the hook.
+Run `./checks/verify focused` for quick feedback, `./checks/verify` for the outgoing changes
+or `./checks/verify full` for broader checks. Use `--base <revision>` when updating
+a branch other than the default. The command checks the working files, including
+new files outside ignore rules. Commit the same contents. Only changes and full
+runs produce local evidence under Git metadata. Recheck after edits or a new base.
+A rejected push leaves the remote unchanged. Run `python3 checks/push_test.py`
+to test rejection and recovery using a temporary local remote.
+Keep the product-specific release, visual and runtime checks above when applicable.
